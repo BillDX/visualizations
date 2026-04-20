@@ -1,0 +1,2184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Life Survives by the Power of Life — tribute</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #1a140b;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Mincho ProN", "Yu Mincho", serif;
+    color: #3a2f22;
+  }
+  #info {
+    position: fixed; top: 1rem; left: 1rem;
+    font-size: 0.78rem; letter-spacing: 0.04em;
+    opacity: 0.55; pointer-events: none; user-select: none;
+    line-height: 1.4; color: #f1e6cd;
+  }
+  #info strong { font-weight: 600; letter-spacing: 0.02em; }
+  canvas { display: block; margin: 0 auto; }
+
+  /* Hanging-scroll mount bands. In ultrasubjective mode these appear at the
+     top and bottom of the canvas area (aligned via the --canvas-w variable),
+     giving the piece a subtle silk-mount framing. Hidden in perspective. */
+  body::before, body::after {
+    content: '';
+    position: fixed;
+    display: none;
+    left: calc(50% - var(--canvas-w, 0px) / 2);
+    width: var(--canvas-w, 0px);
+    height: 26px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  body.ultrasubjective::before,
+  body.ultrasubjective::after { display: block; }
+  body::before {
+    top: 0;
+    background: linear-gradient(to bottom,
+      #4a2a20 0%, #36201a 55%, #1a100c 100%);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.35);
+  }
+  body::after {
+    bottom: 0;
+    background: linear-gradient(to top,
+      #4a2a20 0%, #36201a 55%, #1a100c 100%);
+    box-shadow: 0 -2px 4px rgba(0,0,0,0.35);
+  }
+</style>
+</head>
+<body>
+<div id="info">
+  <strong>Life Survives by the Power of Life</strong><br />
+  tribute after teamLab &amp; Sisyu · I = installation mode · U = ultrasubjective space
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ============================================================================
+//  Scene, camera, renderer, lights
+// ============================================================================
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x1a140b, 8.5, 18);
+
+// Two cameras for the two rendering modes. The perspective camera is the
+// default Western-lens view — a frame that recedes into depth. The
+// orthographic camera is a stand-in for teamLab's "ultrasubjective space":
+// a parallel projection that flattens three-dimensional space onto a plane
+// the way premodern East Asian scroll and screen paintings do, so the piece
+// reads as a continuous surface rather than a scene behind a window.
+const perspCamera = new THREE.PerspectiveCamera(
+  42, window.innerWidth / window.innerHeight, 0.1, 100
+);
+perspCamera.position.set(0, 0.05, 6.8);
+
+const ORTHO_HEIGHT = 4.6;
+const orthoCamera = new THREE.OrthographicCamera(
+  -ORTHO_HEIGHT * window.innerWidth / window.innerHeight / 2,
+   ORTHO_HEIGHT * window.innerWidth / window.innerHeight / 2,
+   ORTHO_HEIGHT / 2,
+  -ORTHO_HEIGHT / 2,
+  0.1, 100
+);
+orthoCamera.position.set(0, 0.05, 6.8);
+
+let camera = perspCamera;
+let ultrasubjectiveMode = false;
+
+// When ultrasubjective is active the canvas is compressed to a 9:16 portrait
+// strip centred in the window, so the piece reads as a hanging scroll. The
+// body's gold gradient fills the letterbox bars. In perspective mode the
+// canvas fills the window.
+function applyCanvasSize() {
+  let w, h;
+  if (ultrasubjectiveMode) {
+    h = window.innerHeight;
+    w = Math.min(window.innerWidth, Math.round(h * 9 / 16));
+  } else {
+    w = window.innerWidth;
+    h = window.innerHeight;
+  }
+  const aspect = w / h;
+  renderer.setSize(w, h);
+  // Expose the current canvas width to CSS so mount bands align with the
+  // scroll strip rather than the full window.
+  document.body.style.setProperty('--canvas-w', w + 'px');
+  document.body.classList.toggle('ultrasubjective', ultrasubjectiveMode);
+  if (typeof composer !== 'undefined') {
+    composer.setSize(w, h);
+    if (typeof bloomPass !== 'undefined') bloomPass.setSize(w, h);
+  }
+  perspCamera.aspect = aspect;
+  perspCamera.updateProjectionMatrix();
+  orthoCamera.left   = -ORTHO_HEIGHT * aspect / 2;
+  orthoCamera.right  =  ORTHO_HEIGHT * aspect / 2;
+  orthoCamera.top    =  ORTHO_HEIGHT / 2;
+  orthoCamera.bottom = -ORTHO_HEIGHT / 2;
+  orthoCamera.updateProjectionMatrix();
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x1a140b, 1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.appendChild(renderer.domElement);
+
+// Post-processing — EffectComposer with UnrealBloomPass gives petals and the
+// gold-leaf highlights a painterly glow instead of the sharp flat-color read.
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+composer.setSize(window.innerWidth, window.innerHeight);
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.28,  // strength — subtle painterly glow, not halo blowout
+  0.55,  // radius
+  0.82   // threshold — only the brightest elements bloom
+);
+composer.addPass(bloomPass);
+// Subtle afterimage — short trails behind fast-moving scattered petals, plus
+// a gentle motion smear on the rotating character. Kept low so it reads as
+// painterly motion rather than muddy.
+const afterimagePass = new AfterimagePass(0.52);
+composer.addPass(afterimagePass);
+composer.addPass(new OutputPass());
+
+scene.add(new THREE.AmbientLight(0xfff1cf, 0.65));
+const keyLight = new THREE.DirectionalLight(0xfff0c4, 0.85);
+keyLight.position.set(2.5, 4, 3.5);
+scene.add(keyLight);
+const rimLight = new THREE.DirectionalLight(0xc6d8ff, 0.2);
+rimLight.position.set(-3, 1, -4);
+scene.add(rimLight);
+
+// ============================================================================
+//  Kinpaku (金箔) gold-leaf panel backplane — tiled byōbu / fusuma aesthetic
+// ============================================================================
+
+function makeKinpakuTexture() {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+
+  const cols = 5, rows = 8; // slightly taller panels for vertical aesthetic
+  const pw = size / cols;
+  const ph = size / rows;
+
+  // Bright gold base — slightly warmer at the bottom to hint at ambient shadow.
+  const base = ctx.createLinearGradient(0, 0, 0, size);
+  base.addColorStop(0, '#f0c85a');
+  base.addColorStop(0.5, '#e3b644');
+  base.addColorStop(1, '#c9982e');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  // Per-panel tonal overlays — each leaf square has its own wash, but subtle so
+  // the gold reads as a cohesive ground rather than patchwork.
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const px = x * pw, py = y * ph;
+      // Small tonal tint (±10%) — kept gentle so panels read as "same leaf, varied"
+      const tint = 0.94 + Math.random() * 0.14;
+      const warmth = (Math.random() - 0.5) * 12;
+      const r = Math.round(230 * tint + warmth);
+      const g = Math.round(180 * tint);
+      const b = Math.round( 80 * tint - warmth * 0.3);
+      ctx.fillStyle = `rgba(${r},${g},${b},0.30)`;
+      ctx.fillRect(px, py, pw, ph);
+
+      // Off-center radial sheen — gives each panel a highlight bloom
+      const cx = px + pw * (0.3 + Math.random() * 0.4);
+      const cy = py + ph * (0.3 + Math.random() * 0.4);
+      const radius = Math.min(pw, ph) * 0.9;
+      const sheen = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      sheen.addColorStop(0, 'rgba(255, 240, 180, 0.28)');
+      sheen.addColorStop(1, 'rgba(255, 240, 180, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(px, py, pw, ph);
+
+      // Sparkle grain — tiny leaf-flake highlights
+      for (let s = 0; s < 140; s++) {
+        const sx = px + Math.random() * pw;
+        const sy = py + Math.random() * ph;
+        const a = Math.random() * 0.18;
+        ctx.fillStyle = `rgba(255, 245, 200, ${a})`;
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+
+      // Vertical leaf-application striations
+      ctx.save();
+      ctx.globalAlpha = 0.06;
+      ctx.strokeStyle = '#8a5a18';
+      ctx.lineWidth = 0.6;
+      for (let v = 0; v < 14; v++) {
+        const vx = px + (v / 14) * pw + (Math.random() - 0.5) * 2;
+        ctx.beginPath();
+        ctx.moveTo(vx, py + 1);
+        ctx.lineTo(vx + (Math.random() - 0.5) * 4, py + ph - 1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Panel seams — clearly visible dark hairlines on panel boundaries.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(60, 35, 5, 0.55)';
+  ctx.lineWidth = 1.8;
+  for (let x = 1; x < cols; x++) {
+    ctx.beginPath();
+    ctx.moveTo(x * pw, 0); ctx.lineTo(x * pw, size);
+    ctx.stroke();
+  }
+  for (let y = 1; y < rows; y++) {
+    ctx.beginPath();
+    ctx.moveTo(0, y * ph); ctx.lineTo(size, y * ph);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipMapLinearFilter;
+  return tex;
+}
+
+const kinpakuTexture = makeKinpakuTexture();
+const kinpakuGeo = new THREE.PlaneGeometry(20, 28);
+
+// Kinpaku shader — the gold-leaf texture with per-panel breathing shimmer plus
+// a finer leaf-flake glint. Makes the gold "read as gold" by suggesting the
+// way real leaf catches and releases light as conditions shift.
+const kinpakuMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uMap:             { value: kinpakuTexture },
+    uGain:            { value: 1.0 },
+    uTime:            { value: 0 },
+    uShimmerStrength: { value: 1.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uMap;
+    uniform float uGain;
+    uniform float uTime;
+    uniform float uShimmerStrength;
+
+    float hash2(vec2 p) {
+      return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+
+    void main() {
+      vec4 base = texture2D(uMap, vUv);
+
+      // Panel indices match the 5×8 grid laid down in makeKinpakuTexture().
+      vec2 panelIdx = floor(vUv * vec2(5.0, 8.0));
+      float panelPhase = hash2(panelIdx) * 6.2831;
+
+      // Slow per-panel breathing — each panel catches "light" on its own phase.
+      float panelWave = 0.5 + 0.5 * sin(uTime * 0.32 + panelPhase);
+      panelWave = pow(panelWave, 2.2);
+
+      // Finer leaf-flake glints — faster, smaller, per sub-cell.
+      vec2 subCell = floor(fract(vUv * vec2(5.0, 8.0)) * 5.0);
+      float subPhase = hash2(panelIdx * 13.0 + subCell) * 6.2831;
+      float fine = 0.5 + 0.5 * sin(uTime * 0.65 + subPhase);
+      fine = pow(fine, 5.0);
+
+      vec3 highlight = vec3(1.0, 0.93, 0.58);
+      vec3 col = base.rgb * uGain;
+      col += highlight * panelWave * 0.10 * uShimmerStrength;
+      col += highlight * fine     * 0.06 * uShimmerStrength;
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  fog: false,
+});
+const kinpakuPlane = new THREE.Mesh(kinpakuGeo, kinpakuMat);
+kinpakuPlane.position.set(0, 0, -6);
+scene.add(kinpakuPlane);
+
+// ============================================================================
+//  Utility: merge non-indexed/indexed BufferGeometries
+// ============================================================================
+
+function mergeGeos(geos) {
+  const posList = [], normList = [], uvList = [], idxList = [];
+  let offset = 0;
+  for (const g of geos) {
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    const u = g.getAttribute('uv');
+    const idx = g.getIndex();
+    for (let i = 0; i < p.count; i++) {
+      posList.push(p.getX(i), p.getY(i), p.getZ(i));
+      if (n) normList.push(n.getX(i), n.getY(i), n.getZ(i));
+      if (u) uvList.push(u.getX(i), u.getY(i));
+    }
+    if (idx) {
+      for (let i = 0; i < idx.count; i++) idxList.push(idx.getX(i) + offset);
+    } else {
+      for (let i = 0; i < p.count; i++) idxList.push(i + offset);
+    }
+    offset += p.count;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
+  if (normList.length) geo.setAttribute('normal', new THREE.Float32BufferAttribute(normList, 3));
+  if (uvList.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvList, 2));
+  geo.setIndex(idxList);
+  if (!normList.length) geo.computeVertexNormals();
+  return geo;
+}
+
+// ============================================================================
+//  Brush-stroke geometry (tapered volumetric tube along a Catmull-Rom curve)
+// ============================================================================
+
+function brushGeometry(points, profile, tubular = 96, radial = 10) {
+  const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
+  const frames = curve.computeFrenetFrames(tubular, false);
+  const positions = new Float32Array((tubular + 1) * radial * 3);
+  const normals   = new Float32Array((tubular + 1) * radial * 3);
+  const tparams   = new Float32Array((tubular + 1) * radial);
+  for (let i = 0; i <= tubular; i++) {
+    const t = i / tubular;
+    const p = curve.getPointAt(t);
+    const r = profile(t);
+    const n = frames.normals[i], b = frames.binormals[i];
+    for (let j = 0; j < radial; j++) {
+      const v = (j / radial) * Math.PI * 2;
+      const s = Math.sin(v), k = Math.cos(v);
+      const nx = k * n.x + s * b.x;
+      const ny = k * n.y + s * b.y;
+      const nz = k * n.z + s * b.z;
+      const idx = (i * radial + j) * 3;
+      positions[idx]     = p.x + r * nx;
+      positions[idx + 1] = p.y + r * ny;
+      positions[idx + 2] = p.z + r * nz;
+      normals[idx]     = nx;
+      normals[idx + 1] = ny;
+      normals[idx + 2] = nz;
+      tparams[i * radial + j] = t;
+    }
+  }
+  const indices = [];
+  for (let i = 0; i < tubular; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * radial + j;
+      const b = i * radial + ((j + 1) % radial);
+      const c = (i + 1) * radial + ((j + 1) % radial);
+      const d = (i + 1) * radial + j;
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal',   new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('aTParam',  new THREE.BufferAttribute(tparams, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+// Flat 2D ribbon along a curve — the XY-plane alternative to brushGeometry.
+// Used in ultrasubjective mode so strokes and branches render as genuine
+// picture-plane marks, free of the self-overlap seams that come from
+// flattening a 3D tube. Each cross-section becomes a line segment
+// perpendicular (in XY) to the curve tangent.
+function ribbonGeometry(points, profile, segments = 96) {
+  const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
+  const positions = new Float32Array((segments + 1) * 2 * 3);
+  const normals   = new Float32Array((segments + 1) * 2 * 3);
+  const tparams   = new Float32Array((segments + 1) * 2);
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const p = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t);
+    const tLen2D = Math.hypot(tan.x, tan.y);
+    const perpX = tLen2D > 1e-5 ? -tan.y / tLen2D : 0;
+    const perpY = tLen2D > 1e-5 ?  tan.x / tLen2D : 1;
+    const r = profile(t);
+    const idx = i * 2 * 3;
+    positions[idx]     = p.x + perpX * r;
+    positions[idx + 1] = p.y + perpY * r;
+    positions[idx + 2] = 0;
+    positions[idx + 3] = p.x - perpX * r;
+    positions[idx + 4] = p.y - perpY * r;
+    positions[idx + 5] = 0;
+    normals[idx]     = 0; normals[idx + 1] = 0; normals[idx + 2] = 1;
+    normals[idx + 3] = 0; normals[idx + 4] = 0; normals[idx + 5] = 1;
+    tparams[i * 2]     = t;
+    tparams[i * 2 + 1] = t;
+  }
+
+  const indices = [];
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2, b = i * 2 + 1;
+    const c = (i + 1) * 2, d = (i + 1) * 2 + 1;
+    indices.push(a, b, c,  b, d, c);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal',   new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('aTParam',  new THREE.BufferAttribute(tparams, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function profileFn({
+  base = 0.07, startTaper = 0.1, endTaper = 0.1,
+  startBlunt = false, endFlick = false, swell = 0.18,
+  wobble = 0.11,
+} = {}) {
+  // Per-stroke random seed so each stroke has its own pressure signature —
+  // the same stroke shape never wobbles identically twice.
+  const seed = Math.random() * 20;
+  return (t) => {
+    let r = base;
+    if (!startBlunt && t < startTaper) r *= Math.pow(t / startTaper, 0.7);
+    if (endFlick && t > 1 - endTaper) r *= Math.pow((1 - t) / endTaper, 0.5);
+    else if (!endFlick && t > 1 - endTaper) r *= Math.pow((1 - t) / endTaper, 0.85);
+    r *= 1 + swell * Math.sin(Math.PI * t);
+    // Calligraphic pressure variation — three smooth low-frequency oscillations
+    // simulate the subtle re-pressing and hand wobble of a brush. Reads as
+    // character, not the high-frequency chatter the old x40 sine produced.
+    r *= 1 + wobble * (
+      Math.sin(t * 5.3 + seed) * 0.55 +
+      Math.sin(t * 12.7 + seed * 1.7) * 0.30 +
+      Math.sin(t * 26.3 + seed * 2.9) * 0.15
+    );
+    return r;
+  };
+}
+
+// ============================================================================
+//  The five strokes of 生 (sei / life) — traditional stroke order
+// ============================================================================
+
+const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+
+// Each stroke of 生 gets a profile matched to its calligraphic character.
+// Real sho varies brush pressure along the length of every stroke — not
+// uniform tapered tubes. These profiles capture typical pressure shapes:
+//   - Stroke 1 (ノ left-falling "pie"): thick press at entry, long sharp flick
+//   - Stroke 2 (top 一 horizontal): quick press, sustained mid, tapered exit
+//   - Stroke 3 (丨 vertical through the character): entry tap, slight hook/flick
+//   - Stroke 4 (middle 一): lighter, simpler horizontal
+//   - Stroke 5 (bottom 一 foundational): widest, slowest, most grounded
+const strokeDefs = [
+  // ノ — left-falling pie. Thick entry, tapers sharply to a needle tip.
+  { points: [V(0.18, 1.02, 0.04), V(0.02, 0.90, 0.02), V(-0.18, 0.76, -0.02), V(-0.34, 0.60, -0.04)],
+    profile: profileFn({ base: 0.058, startTaper: 0.06, endTaper: 0.55,
+                         endFlick: true, swell: 0.15 }) },
+  // 一 — top horizontal. Confident press, modest swell, gentle taper exit.
+  { points: [V(-0.58, 0.48, 0.03), V(-0.2, 0.53, 0.0), V(0.22, 0.56, -0.02), V(0.64, 0.52, -0.05)],
+    profile: profileFn({ base: 0.056, startTaper: 0.06, endTaper: 0.22,
+                         swell: 0.30 }) },
+  // 丨 — long vertical. Entry tap, sustained body, slight flick exit.
+  { points: [V(0.08, 1.00, 0.05), V(0.06, 0.55, 0.0), V(0.05, 0.05, -0.02), V(0.04, -0.45, 0.01), V(0.03, -0.90, 0.0)],
+    profile: profileFn({ base: 0.051, startTaper: 0.04, endTaper: 0.25,
+                         endFlick: true, swell: 0.22 }) },
+  // 一 — middle horizontal. Lighter than top and bottom; shorter visual weight.
+  { points: [V(-0.48, -0.10, 0.02), V(-0.12, -0.06, -0.01), V(0.22, -0.05, 0.0), V(0.58, -0.12, -0.03)],
+    profile: profileFn({ base: 0.046, startTaper: 0.1, endTaper: 0.22,
+                         swell: 0.18 }) },
+  // 一 — bottom foundational. Widest, strongest presence, subtle end lift.
+  { points: [V(-0.90, -0.80, -0.02), V(-0.40, -0.78, 0.03), V(0.15, -0.80, 0.02), V(0.65, -0.82, -0.01), V(0.95, -0.84, -0.04)],
+    profile: profileFn({ base: 0.074, startTaper: 0.05, endTaper: 0.12,
+                         swell: 0.34 }) },
+];
+
+const character = new THREE.Group();
+scene.add(character);
+
+// ============================================================================
+//  Ink shader — matte, grainy, with edge-bleed. Replaces the plastic-tube look
+//  that MeshStandardMaterial gave the strokes. Samples value-noise in local
+//  object space so the grain stays stable on the surface as the piece rotates.
+// ============================================================================
+
+const inkVert = /* glsl */ `
+  uniform float uFlatten;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying float vFogDepth;
+  void main() {
+    // World-space position of the vertex. In ultrasubjective (flatten=1) mode
+    // pull its Z toward 0 so the tube geometry collapses to a 2D ribbon on the
+    // picture plane — so strokes read as ink marks rather than extruded pipes.
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    world.z = mix(world.z, 0.0, uFlatten);
+    vec4 mv = viewMatrix * world;
+    vNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    vLocalPos = position;
+    vFogDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const inkFrag = /* glsl */ `
+  precision highp float;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying float vFogDepth;
+  uniform vec3 uInkColor;
+  uniform vec3 uBleedColor;
+  uniform vec3 uEmissive;
+  uniform vec3 uLightDir;
+  uniform float uNoiseScale;
+  uniform float uGrainStrength;
+  uniform float uFlatten;  // 0 = view-dependent shading, 1 = flat scroll-mark
+  uniform vec3 fogColor;
+  uniform float fogNear;
+  uniform float fogFar;
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float vnoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash31(i),              hash31(i + vec3(1,0,0)), f.x),
+          mix(hash31(i + vec3(0,1,0)),hash31(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash31(i + vec3(0,0,1)),hash31(i + vec3(1,0,1)), f.x),
+          mix(hash31(i + vec3(0,1,1)),hash31(i + vec3(1,1,1)), f.x), f.y),
+      f.z);
+  }
+
+  void main() {
+    vec3 n  = normalize(vNormal);
+    vec3 vd = normalize(vViewDir);
+
+    // Three-octave wet-ink grain. Frequencies are much lower and biased so
+    // that most of the surface is a consistent tone with occasional darker
+    // "pooled" patches and rare lighter spots — rather than uniform speckle.
+    float fine   = vnoise(vLocalPos * uNoiseScale * 0.5);
+    float medium = vnoise(vLocalPos * uNoiseScale * 0.18);
+    float broad  = vnoise(vLocalPos * uNoiseScale * 0.06);
+    float blend  = fine * 0.25 + medium * 0.40 + broad * 0.35;
+    // Bias shift: baseline lands slightly negative so grain reads as ink
+    // wetness (darker blotches) rather than dust (brighter speckle).
+    float grain = (blend - 0.58) * uGrainStrength * 1.6;
+
+    vec3 ink = uInkColor + vec3(grain);
+
+    // View-dependent shading blended with a flat (painted-on-surface) term.
+    // uFlatten = 1 removes direction-based lighting and fresnel edge bleed, so
+    // the tube reads as an ink mark on a picture plane rather than a 3D form.
+    float ndl = max(0.35, dot(n, normalize(uLightDir)));
+    float shadedMul = 0.68 + 0.32 * ndl;
+    float flatMul   = 0.92;
+    ink *= mix(shadedMul, flatMul, uFlatten);
+
+    float fres = pow(1.0 - abs(dot(n, vd)), 2.6);
+    ink = mix(ink, uBleedColor, fres * 0.55 * (1.0 - uFlatten));
+
+    ink += uEmissive;
+
+    // Fog — same factor as scene.fog would apply to standard materials.
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+    ink = mix(ink, fogColor, fogFactor);
+
+    gl_FragColor = vec4(ink, 1.0);
+  }
+`;
+
+function makeInkMaterial(opts = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uInkColor:      { value: new THREE.Color(opts.color ?? 0x060404) },
+      uBleedColor:    { value: new THREE.Color(opts.bleed ?? 0x2a1410) },
+      uEmissive:      { value: new THREE.Color(0x000000) },
+      uLightDir:      { value: new THREE.Vector3(0.3, 0.55, 0.8).normalize() },
+      uNoiseScale:    { value: opts.noiseScale    ?? 40.0 },
+      uGrainStrength: { value: opts.grainStrength ?? 0.20 },
+      uFlatten:       { value: 0.0 },
+      fogColor:       { value: scene.fog.color },
+      fogNear:        { value: scene.fog.near },
+      fogFar:         { value: scene.fog.far },
+    },
+    vertexShader: inkVert,
+    fragmentShader: inkFrag,
+  });
+}
+
+const inkMaterial = makeInkMaterial({
+  color: 0x060404, bleed: 0x2a1410,
+  noiseScale: 18.0, grainStrength: 0.22,
+});
+
+// Branch material — per-branch ShaderMaterial with uGrowth/uDeath so each
+// branch can visibly extend from base to tip (growth) and retract back later
+// (death). Same ink-grain look as the strokes, but animated along aTParam.
+const branchVert = /* glsl */ `
+  attribute float aTParam;
+  uniform float uFlatten;
+  varying float vTParam;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying float vFogDepth;
+  void main() {
+    // Same world-Z collapse as the ink strokes, so branches remain connected
+    // to strokes on a single picture plane in ultrasubjective mode.
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    world.z = mix(world.z, 0.0, uFlatten);
+    vec4 mv = viewMatrix * world;
+    vNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    vLocalPos = position;
+    vFogDepth = -mv.z;
+    vTParam = aTParam;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const branchFrag = /* glsl */ `
+  precision highp float;
+  varying float vTParam;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying float vFogDepth;
+  uniform vec3 uInkColor;
+  uniform vec3 uBleedColor;
+  uniform vec3 uEmissive;
+  uniform vec3 uLightDir;
+  uniform float uNoiseScale;
+  uniform float uGrainStrength;
+  uniform float uFlatten;     // 0 = view-dependent, 1 = flat scroll mark
+  uniform float uGrowth;      // 0..1 — how far along aTParam the branch has extended
+  uniform float uDeath;       // 0..1 — retreats from tip back toward base
+  uniform vec3 fogColor;
+  uniform float fogNear;
+  uniform float fogFar;
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float vnoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash31(i),              hash31(i + vec3(1,0,0)), f.x),
+          mix(hash31(i + vec3(0,1,0)),hash31(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash31(i + vec3(0,0,1)),hash31(i + vec3(1,0,1)), f.x),
+          mix(hash31(i + vec3(0,1,1)),hash31(i + vec3(1,1,1)), f.x), f.y),
+      f.z);
+  }
+
+  void main() {
+    // Discard anything past the current growth tip or behind the dying edge.
+    if (vTParam > uGrowth) discard;
+    if (vTParam > 1.0 - uDeath) discard;
+
+    vec3 n  = normalize(vNormal);
+    vec3 vd = normalize(vViewDir);
+
+    // Same three-octave wet-ink grain as the strokes.
+    float fine   = vnoise(vLocalPos * uNoiseScale * 0.5);
+    float medium = vnoise(vLocalPos * uNoiseScale * 0.18);
+    float broad  = vnoise(vLocalPos * uNoiseScale * 0.06);
+    float blend  = fine * 0.25 + medium * 0.40 + broad * 0.35;
+    float grain  = (blend - 0.58) * uGrainStrength * 1.6;
+
+    vec3 ink = uInkColor + vec3(grain);
+    float ndl = max(0.35, dot(n, normalize(uLightDir)));
+    float shadedMul = 0.68 + 0.32 * ndl;
+    float flatMul   = 0.92;
+    ink *= mix(shadedMul, flatMul, uFlatten);
+    float fres = pow(1.0 - abs(dot(n, vd)), 2.6);
+    ink = mix(ink, uBleedColor, fres * 0.55 * (1.0 - uFlatten));
+    ink += uEmissive;
+
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+    ink = mix(ink, fogColor, fogFactor);
+
+    gl_FragColor = vec4(ink, 1.0);
+  }
+`;
+
+function makeBranchMaterial(opts = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uInkColor:      { value: new THREE.Color(opts.color ?? 0x2b180e) },
+      uBleedColor:    { value: new THREE.Color(opts.bleed ?? 0x4a2918) },
+      uEmissive:      { value: new THREE.Color(0x000000) },
+      uLightDir:      { value: new THREE.Vector3(0.3, 0.55, 0.8).normalize() },
+      uNoiseScale:    { value: opts.noiseScale    ?? 24.0 },
+      uGrainStrength: { value: opts.grainStrength ?? 0.28 },
+      uFlatten:       { value: 0.0 },
+      uGrowth:        { value: 0.0 },
+      uDeath:         { value: 0.0 },
+      fogColor:       { value: scene.fog.color },
+      fogNear:        { value: scene.fog.near },
+      fogFar:         { value: scene.fog.far },
+    },
+    vertexShader: branchVert,
+    fragmentShader: branchFrag,
+    side: THREE.DoubleSide,  // discard produces open ends — keep both sides lit
+  });
+}
+
+// Registry of animated branches so the main loop can tick each one.
+const branchAnim = [];
+// Lookup so flower placement can find a curve's animation entry and hide
+// flowers whose parent branch hasn't grown to their attachment point.
+const curveToAnim = new Map();
+
+const strokeCurves = [];
+// Each stroke gets two meshes: a 3D tube for perspective mode, and a flat
+// 2D ribbon for ultrasubjective mode. Visibility is swapped on the U toggle.
+const strokeMeshes = [];
+for (const def of strokeDefs) {
+  strokeCurves.push(new THREE.CatmullRomCurve3(def.points, false, 'catmullrom', 0.5));
+  const tubeMesh = new THREE.Mesh(brushGeometry(def.points, def.profile, 120, 12), inkMaterial);
+  const ribbonMesh = new THREE.Mesh(ribbonGeometry(def.points, def.profile, 140), inkMaterial);
+  ribbonMesh.visible = false;
+  character.add(tubeMesh);
+  character.add(ribbonMesh);
+  strokeMeshes.push({ tube: tubeMesh, ribbon: ribbonMesh });
+}
+
+// ============================================================================
+//  Thin angular ume-style branches growing from the strokes
+// ============================================================================
+
+const rand = (a, b) => a + Math.random() * (b - a);
+// Skewed-small distribution: most values cluster near `min`, with a long tail
+// toward `max`. Matches the reference where most flowers are tiny and only a
+// few reach full size.
+const skewSmall = (a, b) => { const r = Math.random(); return a + (b - a) * r * r; };
+// Sample an initial age inside the grow/mature/die portion of a branch cycle
+// (never dormant) so the piece opens already populated with varied extents
+// rather than empty with everything invisible.
+function samplePhaseAge(phase) {
+  const roll = Math.random();
+  if (roll < 0.25) return rand(0, phase.grow);
+  if (roll < 0.85) return rand(phase.grow, phase.grow + phase.mature);
+  return rand(phase.grow + phase.mature, phase.grow + phase.mature + phase.die);
+}
+const branchCurves = [];
+
+function zigzagBranch(start, dir, length, kinks = 3) {
+  // Build a polyline with random angular kinks characteristic of ume wood.
+  // 'kinks' is a *target* count — per-segment kink angle and per-branch count
+  // are both randomized so branches vary from sparse (straight) to busy
+  // (many sharp kinks). 15% of branches roll "smooth" and get gentle curves
+  // instead of angular kinks, covering the occasional flowing limb.
+  const isSmooth = Math.random() < 0.15;
+  // Power-distributed kink count so most branches are ordinary (2-4) with
+  // occasional dense (6-8) outliers, matching real branch irregularity.
+  const actualKinks = isSmooth
+    ? 2 + Math.floor(Math.random() * 2)
+    : Math.max(1, Math.round(kinks * (0.4 + Math.pow(Math.random(), 0.5) * 1.4)));
+
+  const pts = [start.clone()];
+  let cur = start.clone();
+  let d = dir.clone().normalize();
+  const segLen = length / (actualKinks + 1);
+  for (let k = 0; k <= actualKinks; k++) {
+    const axis = new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize();
+    const angle = isSmooth
+      ? rand(0.04, 0.14) * (k === 0 ? 0.5 : 1)   // gentle drift
+      : rand(0.12, 0.65) * (k === 0 ? 0.4 : 1);  // sharp kinks
+    d.applyAxisAngle(axis, angle);
+    const thisLen = segLen * rand(0.7, 1.3);  // per-segment length variation
+    cur = cur.clone().add(d.clone().multiplyScalar(thisLen));
+    pts.push(cur.clone());
+  }
+  return pts;
+}
+
+// Branches by tier — kept alongside branchCurves so flower placement can prefer
+// fine outer twigs for ume, thicker interior branches for larger blooms.
+const tierCurves = [[], [], [], []]; // tier 1 (primary) .. tier 3 (tertiary)
+
+function growTier(start, dir, length, radius, tier, parent = null, parentT = 0) {
+  const kinks = tier === 1 ? 4 : (tier === 2 ? 3 : 2);
+  const pts = zigzagBranch(start, dir, length, kinks);
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.15);
+  branchCurves.push(curve);
+  if (tierCurves[tier]) tierCurves[tier].push(curve);
+
+  const geo = brushGeometry(
+    pts,
+    // Tighter endTaper so branch tips read as finished twigs, not fishing line.
+    profileFn({ base: radius, startTaper: 0.05, endTaper: 0.35, endFlick: true, swell: 0 }),
+    tier === 1 ? 40 : (tier === 2 ? 28 : 20),
+    tier === 1 ? 7 : 5,
+  );
+
+  const mat = makeBranchMaterial({
+    color: tier === 1 ? 0x281510 : (tier === 2 ? 0x2e1a12 : 0x321d15),
+    bleed: 0x4a2918,
+    noiseScale: 24 + tier * 4,
+    grainStrength: 0.28,
+  });
+  const tubeMesh = new THREE.Mesh(geo, mat);
+  // Flat ribbon companion for ultrasubjective mode.
+  const ribbonGeo = ribbonGeometry(
+    pts,
+    profileFn({ base: radius, startTaper: 0.05, endTaper: 0.35, endFlick: true, swell: 0 }),
+    tier === 1 ? 44 : (tier === 2 ? 30 : 22),
+  );
+  const ribbonMesh = new THREE.Mesh(ribbonGeo, mat);
+  ribbonMesh.visible = false;
+  character.add(tubeMesh);
+  character.add(ribbonMesh);
+  const mesh = tubeMesh;  // preserve existing reference name for the rest of the function
+
+  // Branch lifecycle phasing — primary branches grow once and hold (they're
+  // the trunk); secondaries and tertiaries visibly regrow on staggered cycles.
+  let phase;
+  if (tier === 1) {
+    phase = {
+      permanent: true,
+      grow:   rand(10, 18),
+      mature: 0, die: 0, dormant: 0,
+    };
+    // Primaries start partway through their one-time growth so the trunk
+    // silhouette is already largely present at frame 0.
+    phase.age = rand(phase.grow * 0.4, phase.grow * 0.95);
+  } else if (tier === 2) {
+    phase = {
+      permanent: false,
+      grow:    rand(5, 9),
+      mature:  rand(60, 120),
+      die:     rand(8, 14),
+      dormant: rand(20, 50),
+    };
+    phase.age = samplePhaseAge(phase);
+  } else {
+    phase = {
+      permanent: false,
+      grow:    rand(3, 6),
+      mature:  rand(18, 40),
+      die:     rand(3, 6),
+      dormant: rand(8, 20),
+    };
+    phase.age = samplePhaseAge(phase);
+  }
+  const entry = { mesh, tube: tubeMesh, ribbon: ribbonMesh, mat, tier, parent, parentT, curve, ...phase };
+  branchAnim.push(entry);
+  curveToAnim.set(curve, entry);
+
+  if (tier >= 3 || length < 0.14) return;
+
+  // Branching factor: primary fork more aggressively, fines rarely.
+  const forkCount = tier === 1
+    ? (2 + (Math.random() < 0.6 ? 1 : 0))   // 2 or 3 secondary branches
+    : (Math.random() < 0.65 ? 1 : 2);       // usually 1, occasionally 2 tertiary
+
+  for (let i = 0; i < forkCount; i++) {
+    const subT = rand(0.28, 0.88);
+    const subBase = curve.getPointAt(subT);
+    const subTangent = curve.getTangentAt(subT).normalize();
+    // Sub-branch direction: blend parent tangent with a perpendicular kick so
+    // the fork reads as a real branching angle, not a gentle curve.
+    const up = new THREE.Vector3(0, 1, 0);
+    let perp = new THREE.Vector3().crossVectors(subTangent, up);
+    if (perp.lengthSq() < 0.001) perp.set(1, 0, 0);
+    perp.normalize();
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const subDir = subTangent.clone().multiplyScalar(0.55)
+      .add(perp.multiplyScalar(sign * rand(0.55, 0.95)))
+      // Same XY-plane bias as primaries — sub-branches stay near the picture
+      // plane so ortho mode doesn't truncate them.
+      .add(new THREE.Vector3(0, rand(0, 0.35), rand(-0.06, 0.06)))
+      .normalize();
+    const subLen = length * rand(0.38, 0.62);
+    const subRad = radius * rand(0.55, 0.78);
+    // Pass `entry` as parent + `subT` as attachment point, so the cascade
+    // in the animation loop can hide this child whenever its parent hasn't
+    // grown past subT (or has already retreated past it).
+    growTier(subBase, subDir, subLen, subRad, tier + 1, entry, subT);
+  }
+}
+
+function spawnBranches(parentCurve, count) {
+  for (let i = 0; i < count; i++) {
+    const t = rand(0.1, 0.9);
+    const base = parentCurve.getPointAt(t);
+    const tangent = parentCurve.getTangentAt(t).normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+    let perp = new THREE.Vector3().crossVectors(tangent, up);
+    if (perp.lengthSq() < 0.001) perp.set(1, 0, 0);
+    perp.normalize();
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const dir = perp.multiplyScalar(sign * rand(0.55, 1.0))
+      .add(up.clone().multiplyScalar(rand(0.3, 0.85)))
+      // Keep branch direction mostly in the XY plane so the tree reads as a
+      // picture-plane composition, not a 3D armature poking at the camera.
+      // Small Z wobble still gives volume in perspective mode.
+      .add(new THREE.Vector3(0, 0, rand(-0.08, 0.08)))
+      .normalize();
+    const length = rand(0.75, 1.55);
+    const radius = rand(0.017, 0.023);
+    growTier(base, dir, length, radius, 1);
+  }
+}
+for (const c of strokeCurves) spawnBranches(c, 5);
+
+// ============================================================================
+//  Flower-species geometry — real 3D per-petal meshes
+// ============================================================================
+
+// Small curved petal: a narrow PlaneGeometry bent into a cupped shape.
+function makePetal(length = 1.0, width = 0.45, curl = 0.25, taperTip = 0.9, taperBase = 0.3) {
+  const segX = 6, segY = 2;
+  const geo = new THREE.PlaneGeometry(length, width, segX, segY);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);           // -length/2 .. length/2
+    const y = pos.getY(i);           // -width/2 .. width/2
+    const u = (x + length / 2) / length; // 0..1 along petal length (0 = base)
+    // Width taper: narrow at base and at tip
+    const base = Math.min(1, u / taperBase);
+    const tip  = Math.min(1, (1 - u) / (1 - taperTip));
+    const w = Math.min(base, 1) * Math.min(tip, 1);
+    pos.setY(i, y * w);
+    // Curl up along length: apex ~ mid-late, base flat
+    const curlAmt = curl * Math.sin(u * Math.PI) * (1 + 0.15 * Math.cos(u * 10));
+    pos.setZ(i, curlAmt);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function translateGeo(geo, dx, dy, dz) {
+  geo.translate(dx, dy, dz);
+  return geo;
+}
+function rotateGeoZ(geo, angle) { geo.rotateZ(angle); return geo; }
+function rotateGeoX(geo, angle) { geo.rotateX(angle); return geo; }
+
+// Helper: small random jitter so petals on a flower aren't perfectly symmetric.
+function petalJitter() {
+  return {
+    lengthMul: 0.88 + Math.random() * 0.22,   // ±11%
+    widthMul:  0.9 + Math.random() * 0.2,     // ±10%
+    angleJit:  (Math.random() - 0.5) * 0.16,  // ±0.08 rad angular position
+    tiltJit:   (Math.random() - 0.5) * 0.3,   // ±0.15 rad extra cup
+    axialJit:  (Math.random() - 0.5) * 0.06,  // ±0.03 out-of-plane
+  };
+}
+
+// Ume (plum): 5 small rounded petals, tight rosette, small yellow-pink center.
+function makeUmeGeometry() {
+  const pieces = [];
+  for (let i = 0; i < 5; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.5 * j.lengthMul, 0.32 * j.widthMul, 0.12, 0.85, 0.35);
+    p.translate(0.25 * j.lengthMul, 0, j.axialJit);
+    p.rotateZ((i / 5) * Math.PI * 2 + j.angleJit);
+    p.rotateX(-0.12 + j.tiltJit);
+    pieces.push(p);
+  }
+  const center = new THREE.SphereGeometry(0.09, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  center.scale(1, 0.5, 1);
+  pieces.push(center);
+  return mergeGeos(pieces);
+}
+
+// Cosmos: 5 flat broad petals, slight notch at tip, small dark center.
+function makeCosmosGeometry() {
+  const pieces = [];
+  for (let i = 0; i < 5; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.7 * j.lengthMul, 0.42 * j.widthMul, 0.08, 0.92, 0.25);
+    p.translate(0.32 * j.lengthMul, 0, j.axialJit);
+    p.rotateZ((i / 5) * Math.PI * 2 + j.angleJit);
+    p.rotateX(j.tiltJit * 0.6);
+    pieces.push(p);
+  }
+  const center = new THREE.SphereGeometry(0.07, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  center.scale(1, 0.4, 1);
+  pieces.push(center);
+  return mergeGeos(pieces);
+}
+
+// Daisy / helianthus: 8 narrow pointed petals, raised disc.
+function makeDaisyGeometry() {
+  const pieces = [];
+  for (let i = 0; i < 8; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.58 * j.lengthMul, 0.20 * j.widthMul, 0.05, 0.96, 0.2);
+    p.translate(0.3 * j.lengthMul, 0, j.axialJit);
+    p.rotateZ((i / 8) * Math.PI * 2 + j.angleJit);
+    p.rotateX(j.tiltJit * 0.5);
+    pieces.push(p);
+  }
+  const disc = new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  disc.scale(1, 0.6, 1);
+  pieces.push(disc);
+  return mergeGeos(pieces);
+}
+
+// Aster cluster: 5 tiny star flowers clustered at small offsets.
+function makeAsterClusterGeometry() {
+  const pieces = [];
+  for (let n = 0; n < 4; n++) {
+    const sub = [];
+    for (let i = 0; i < 5; i++) {
+      const p = makePetal(0.28, 0.11, 0.05, 0.92, 0.3);
+      p.translate(0.13, 0, 0);
+      p.rotateZ((i / 5) * Math.PI * 2);
+      sub.push(p);
+    }
+    const merged = mergeGeos(sub);
+    merged.translate(rand(-0.15, 0.15), rand(-0.15, 0.15), rand(-0.05, 0.05));
+    pieces.push(merged);
+  }
+  return mergeGeos(pieces);
+}
+
+// Peony: 3 layered rings of cupped petals — large, dense, sculptural.
+function makePeonyGeometry() {
+  const pieces = [];
+  // Outer ring: 7 broad cupped petals
+  for (let i = 0; i < 7; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.72 * j.lengthMul, 0.5 * j.widthMul, 0.32, 0.9, 0.28);
+    p.translate(0.3 * j.lengthMul, 0, j.axialJit);
+    p.rotateZ((i / 7) * Math.PI * 2 + j.angleJit);
+    p.rotateX(-0.22 + j.tiltJit);
+    pieces.push(p);
+  }
+  // Middle ring: 6 offset smaller petals, tighter cup
+  for (let i = 0; i < 6; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.48 * j.lengthMul, 0.38 * j.widthMul, 0.42, 0.9, 0.25);
+    p.translate(0.2 * j.lengthMul, 0, 0.06 + j.axialJit);
+    p.rotateZ((i / 6) * Math.PI * 2 + Math.PI / 12 + j.angleJit);
+    p.rotateX(-0.42 + j.tiltJit);
+    pieces.push(p);
+  }
+  // Inner cup: 4 small petals tight to center
+  for (let i = 0; i < 4; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.28 * j.lengthMul, 0.22 * j.widthMul, 0.5, 0.85, 0.22);
+    p.translate(0.1 * j.lengthMul, 0, 0.11 + j.axialJit);
+    p.rotateZ((i / 4) * Math.PI * 2 + 0.35 + j.angleJit);
+    p.rotateX(-0.7 + j.tiltJit * 0.8);
+    pieces.push(p);
+  }
+  return mergeGeos(pieces);
+}
+
+// Chrysanthemum: 2 rings of many narrow long petals, radial starburst.
+function makeChrysanthemumGeometry() {
+  const pieces = [];
+  for (let r = 0; r < 2; r++) {
+    const count = 14 - r * 2;
+    for (let i = 0; i < count; i++) {
+      const p = makePetal(0.52 - r * 0.1, 0.11, 0.14, 0.95, 0.15);
+      p.translate(0.24 - r * 0.02, 0, r * 0.035);
+      p.rotateZ((i / count) * Math.PI * 2 + r * 0.18);
+      p.rotateX(-0.1 - r * 0.25);
+      pieces.push(p);
+    }
+  }
+  return mergeGeos(pieces);
+}
+
+// Camellia: rounded, layered, classic rose-like formation.
+function makeCamelliaGeometry() {
+  const pieces = [];
+  for (let layer = 0; layer < 3; layer++) {
+    const n = 5;
+    const s = 1 - layer * 0.22;
+    for (let i = 0; i < n; i++) {
+      const j = petalJitter();
+      const p = makePetal(0.58 * s * j.lengthMul, 0.46 * s * j.widthMul, 0.26, 0.88, 0.3);
+      p.translate(0.24 * s * j.lengthMul, 0, layer * 0.05 + j.axialJit);
+      p.rotateZ((i / n) * Math.PI * 2 + layer * 0.42 + j.angleJit);
+      p.rotateX(-0.18 - layer * 0.14 + j.tiltJit);
+      pieces.push(p);
+    }
+  }
+  return mergeGeos(pieces);
+}
+
+// Maple leaf (momiji): 5-lobed palmate, radiating upward/outward.
+function makeMapleLeafGeometry() {
+  const pieces = [];
+  const lobes = [-1.25, -0.6, 0, 0.6, 1.25];
+  for (const ang of lobes) {
+    const p = makePetal(0.72, 0.30, 0.06, 0.92, 0.3);
+    p.translate(0.36, 0, 0);
+    // Point lobes "upward" in the flower-local frame
+    p.rotateZ(Math.PI / 2 + ang);
+    pieces.push(p);
+  }
+  return mergeGeos(pieces);
+}
+
+// Lotus: shallow bowl of 8 cupped petals + inner ring.
+function makeLotusGeometry() {
+  const pieces = [];
+  for (let i = 0; i < 8; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.68 * j.lengthMul, 0.38 * j.widthMul, 0.28, 0.92, 0.28);
+    p.translate(0.3 * j.lengthMul, 0, j.axialJit);
+    p.rotateZ((i / 8) * Math.PI * 2 + j.angleJit);
+    p.rotateX(-0.28 + j.tiltJit);
+    pieces.push(p);
+  }
+  for (let i = 0; i < 5; i++) {
+    const j = petalJitter();
+    const p = makePetal(0.4 * j.lengthMul, 0.24 * j.widthMul, 0.34, 0.92, 0.22);
+    p.translate(0.17 * j.lengthMul, 0, 0.06 + j.axialJit);
+    p.rotateZ((i / 5) * Math.PI * 2 + 0.42 + j.angleJit);
+    p.rotateX(-0.5 + j.tiltJit);
+    pieces.push(p);
+  }
+  return mergeGeos(pieces);
+}
+
+// Lily: 6 long curved petals radiating out, tips flared back.
+function makeLilyGeometry() {
+  const pieces = [];
+  for (let i = 0; i < 6; i++) {
+    const p = makePetal(0.88, 0.24, 0.28, 0.94, 0.15);
+    p.translate(0.42, 0, 0);
+    p.rotateZ((i / 6) * Math.PI * 2);
+    p.rotateX(-0.3);
+    pieces.push(p);
+  }
+  return mergeGeos(pieces);
+}
+
+// Cypress/sugi needle-spray — fine wispy foliage. Each stem carries many
+// small needles grouped in tight clusters, matching the feathery needle-mass
+// of real hinoki/sugi rather than broad grass-like leaves.
+function makeCypressGeometry() {
+  const pieces = [];
+  const stemH = 0.85 + Math.random() * 0.35;
+  const stemShape = new THREE.Shape();
+  stemShape.moveTo(-0.010, 0); stemShape.lineTo(0.010, 0);
+  stemShape.lineTo(0.003, stemH); stemShape.lineTo(-0.003, stemH);
+  stemShape.lineTo(-0.010, 0);
+  const stem = new THREE.ExtrudeGeometry(stemShape,
+    { depth: 0.006, bevelEnabled: false, steps: 1 });
+  stem.translate(0, 0, -0.003);
+  pieces.push(stem);
+
+  // Dense sub-nodes along the stem, each with a small tight cluster of
+  // thin needles sweeping upward and outward.
+  const subNodes = 12 + Math.floor(Math.random() * 6);
+  for (let n = 0; n < subNodes; n++) {
+    const yFrac = n / (subNodes - 1);
+    const y = 0.05 + yFrac * (stemH - 0.1) + (Math.random() - 0.5) * 0.03;
+    const clusterSize = 4 + Math.floor(Math.random() * 4);
+
+    for (let c = 0; c < clusterSize; c++) {
+      const side = (c % 2 === 0) ? -1 : 1;
+      const reach = 0.010 + Math.random() * 0.02;
+      const len = 0.06 + Math.random() * 0.09;
+      const thick = 0.010 + Math.random() * 0.009;
+      const upAngle = -0.12 - Math.random() * 0.45;  // biased upward
+      const zOff = (Math.random() - 0.5) * 0.05;
+      const sidewaysTilt = (Math.random() - 0.5) * 0.35;
+
+      const needle = makePetal(len, thick, 0.015, 0.95, 0.1);
+      needle.translate(reach * side, y, zOff);
+      needle.rotateZ(side * (Math.PI / 2 - 0.25 - Math.random() * 0.4));
+      needle.rotateX(upAngle);
+      needle.rotateY(sidewaysTilt);
+      pieces.push(needle);
+    }
+  }
+  return mergeGeos(pieces);
+}
+
+// Cypress tuft — a smaller bushy radial cluster, useful for low foliage and
+// branch-tip accents. Looks less like a paintbrush and more like moss.
+function makeCypressTuftGeometry() {
+  const pieces = [];
+  const needleCount = 14 + Math.floor(Math.random() * 8);
+  for (let i = 0; i < needleCount; i++) {
+    const azimuth = Math.random() * Math.PI * 2;
+    const elevation = Math.random() * Math.PI * 0.7 - 0.15;
+    const len = 0.15 + Math.random() * 0.28;
+    const thick = 0.04 + Math.random() * 0.035;
+    const baseR = 0.02 + Math.random() * 0.04;
+
+    const needle = makePetal(len, thick, 0.02, 0.96, 0.12);
+    needle.translate(baseR, 0, 0);
+    needle.rotateZ(azimuth);
+    needle.rotateY(-elevation);
+    pieces.push(needle);
+  }
+  return mergeGeos(pieces);
+}
+
+// ============================================================================
+//  Petal shader — radial alpha falloff, tip-fade color gradient, fresnel rim
+// ============================================================================
+//
+// This is the single biggest change from the previous solid-fill MeshStandard
+// materials: each petal renders with a translucent edge, a center-to-tip color
+// gradient, and a soft rim glow. Combined with the bloom post-pass that lifts
+// bright pixels, petals read as painterly rather than plastic.
+
+const petalVert = /* glsl */ `
+  attribute vec3 aLife;       // x = wither 0..1, y = alpha mult, z = open 0..1
+  varying vec3 vColor;
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLife;
+  uniform float uOpenAmount;  // 1 for petals that should close into buds, 0 for foliage
+  uniform float uMaxCloseAngle;
+
+  void main() {
+    vColor = instanceColor;
+    vUv = uv;
+    vLife = aLife;
+
+    // Bud closure — rotate each vertex around a horizontal axis perpendicular
+    // to its radial direction, pitching the petal upward toward vertical when
+    // 'open' is low. This turns the flat flower into a tight closed bud.
+    vec3 pos = position;
+    vec3 nrm = normal;
+    float budClose = clamp((1.0 - aLife.z) * uOpenAmount, 0.0, 1.0);
+    if (budClose > 0.001) {
+      vec2 radialXY = pos.xy;
+      float r = length(radialXY);
+      if (r > 0.02) {
+        vec3 dir = vec3(radialXY / r, 0.0);
+        vec3 axis = cross(dir, vec3(0.0, 0.0, 1.0));  // unit length (dir ⟂ up)
+        float angle = budClose * uMaxCloseAngle;
+        float c = cos(angle);
+        float s = sin(angle);
+        pos = pos * c + cross(axis, pos) * s + axis * dot(axis, pos) * (1.0 - c);
+        nrm = nrm * c + cross(axis, nrm) * s + axis * dot(axis, nrm) * (1.0 - c);
+      }
+    }
+
+    vec4 local = vec4(pos, 1.0);
+    vec4 world = modelMatrix * instanceMatrix * local;
+    vec4 view  = viewMatrix * world;
+    vec3 n = normalize(mat3(instanceMatrix) * nrm);
+    n = normalize(mat3(modelMatrix) * n);
+    vNormal = normalize(mat3(viewMatrix) * n);
+    vViewDir = normalize(-view.xyz);
+    gl_Position = projectionMatrix * view;
+  }
+`;
+
+const petalFrag = /* glsl */ `
+  precision highp float;
+  varying vec3 vColor;
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLife;
+  uniform float uTipFade;     // petal-length alpha exponent
+  uniform float uEdgeFade;    // petal-width alpha exponent
+  uniform float uOpacityScale;
+  uniform float uLightBlend;  // 0..1 how much to wash toward highlight
+  uniform float uFresnel;     // 0..1 rim glow strength
+  uniform vec3  uHighlight;   // color petals fade toward at tips/edges
+  uniform vec3  uLightDir;
+  uniform vec3  uWitherColor; // color petals drift toward as they die
+
+  void main() {
+    float u = clamp(vUv.x, 0.0, 1.0);
+    float v = clamp(vUv.y, 0.0, 1.0);
+    float edgeDist = abs(v - 0.5) * 2.0;
+
+    float edgeA = 1.0 - pow(edgeDist, uEdgeFade);
+    float tipA  = 1.0 - pow(u, uTipFade);
+    float alpha = clamp(edgeA * (0.35 + 0.65 * tipA), 0.0, 1.0);
+
+    vec3 base = vColor;
+    vec3 highlight = mix(base, uHighlight, 0.8);
+    float mixAmt = clamp(u * 0.55 + edgeDist * 0.55, 0.0, 1.0);
+    vec3 color = mix(base, highlight, mixAmt * uLightBlend);
+
+    float ndl = abs(dot(normalize(vNormal), normalize(uLightDir)));
+    color *= 0.68 + 0.32 * ndl;
+
+    float fres = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), 2.4);
+    color += uHighlight * fres * uFresnel;
+
+    // Faint radial veins — seven stripes along petal length, fading toward tip.
+    float stripeCoord = abs(sin((v - 0.5) * 14.0));
+    float vein = smoothstep(0.82, 1.0, stripeCoord);
+    color *= 1.0 - vein * 0.10 * (1.0 - u * 0.75);
+
+    // Amber core glow — simulates warm stamen/center of the flower bleeding
+    // into petal bases, without needing a separate center geometry.
+    float core = pow(max(0.0, 1.0 - u * 1.9), 3.0);
+    color += vec3(1.0, 0.82, 0.40) * core * 0.18;
+
+    // Withering: desaturate and shift toward a muted ochre/brown as the flower dies.
+    float wither = clamp(vLife.x, 0.0, 1.0);
+    float gray = dot(color, vec3(0.299, 0.587, 0.114));
+    vec3 desat = mix(color, vec3(gray), wither * 0.55);
+    color = mix(desat, uWitherColor, wither * 0.55);
+
+    float lifeAlpha = clamp(vLife.y, 0.0, 1.0);
+    gl_FragColor = vec4(color, alpha * uOpacityScale * lifeAlpha);
+    if (gl_FragColor.a < 0.01) discard;
+  }
+`;
+
+function makePetalMaterial(opts = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTipFade:      { value: opts.tipFade      ?? 2.4 },
+      uEdgeFade:     { value: opts.edgeFade     ?? 2.2 },
+      uOpacityScale: { value: opts.opacity      ?? 0.96 },
+      uLightBlend:   { value: opts.lightBlend   ?? 0.75 },
+      uFresnel:      { value: opts.fresnel      ?? 0.25 },
+      uHighlight:    { value: new THREE.Color(opts.highlight ?? 0xfff4d6) },
+      uWitherColor:  { value: new THREE.Color(opts.wither ?? 0x5c3a22) },
+      uLightDir:     { value: new THREE.Vector3(0.3, 0.55, 0.8).normalize() },
+      uOpenAmount:    { value: opts.openAmount    ?? 1.0 },
+      uMaxCloseAngle: { value: opts.maxCloseAngle ?? 1.4 },
+    },
+    vertexShader: petalVert,
+    fragmentShader: petalFrag,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+  });
+}
+
+// ============================================================================
+//  Species setup — InstancedMesh per species with per-instance state arrays
+// ============================================================================
+
+// Species table — lifetimeRange is in seconds (per individual flower's full
+// sprout→grow→bloom→wither→fade cycle). Longer-lived species (peony, lotus,
+// camellia, lily) do fewer cycles per year; short-lived (ume, aster) do many.
+// sizeRange is wider than before so within one species you see buds next to
+// full blooms. respawnDelay is how long a dead flower waits before reappearing
+// at a new home.
+const speciesSpecs = [
+  {
+    name: 'ume_white', count: 2500,
+    geometry: makeUmeGeometry(),
+    color: 0xfdf6ee, colorVar: 0x2a1812,
+    sizeRange: [0.030, 0.11],
+    lifetimeRange: [14, 38], respawnDelay: [3, 10],
+    bloomWindow: { center: 0.18, width: 0.26 },  // early spring (plum)
+    placement: 'branches_dense', scatterWeight: 1.0,
+    shader: { tipFade: 3.0, edgeFade: 2.4, lightBlend: 0.55, fresnel: 0.35,
+              highlight: 0xfffaf2, opacity: 0.95 },
+  },
+  {
+    name: 'cosmos_purple', count: 85,
+    geometry: makeCosmosGeometry(),
+    color: 0x8860c6, colorVar: 0x201240,
+    sizeRange: [0.06, 0.17],
+    lifetimeRange: [22, 50], respawnDelay: [5, 14],
+    bloomWindow: { center: 0.62, width: 0.22 },  // late summer / early autumn
+    placement: 'branch_tips', scatterWeight: 1.0,
+    shader: { tipFade: 2.2, edgeFade: 2.0, lightBlend: 0.85, fresnel: 0.3,
+              highlight: 0xfde6ff, opacity: 0.95 },
+  },
+  {
+    name: 'cosmos_pink', count: 70,
+    geometry: makeCosmosGeometry(),
+    color: 0xd8528c, colorVar: 0x202040,
+    sizeRange: [0.06, 0.17],
+    lifetimeRange: [22, 50], respawnDelay: [5, 14],
+    bloomWindow: { center: 0.30, width: 0.22 },  // spring (cherry-adjacent)
+    placement: 'branch_tips', scatterWeight: 1.0,
+    shader: { tipFade: 2.0, edgeFade: 2.0, lightBlend: 0.85, fresnel: 0.3,
+              highlight: 0xfff0f4, opacity: 0.95 },
+  },
+  {
+    name: 'daisy_yellow', count: 110,
+    geometry: makeDaisyGeometry(),
+    color: 0xf2c22c, colorVar: 0x201400,
+    sizeRange: [0.08, 0.20],
+    lifetimeRange: [26, 60], respawnDelay: [6, 16],
+    bloomWindow: { center: 0.50, width: 0.28 },  // summer
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 1.8, edgeFade: 2.6, lightBlend: 0.55, fresnel: 0.35,
+              highlight: 0xfff0a8, opacity: 0.98 },
+  },
+  {
+    name: 'aster_blue', count: 115,
+    geometry: makeAsterClusterGeometry(),
+    color: 0xbac8f2, colorVar: 0x101430,
+    sizeRange: [0.07, 0.18],
+    lifetimeRange: [18, 45], respawnDelay: [4, 12],
+    bloomWindow: { center: 0.72, width: 0.22 },  // autumn
+    placement: 'stroke_edges', scatterWeight: 1.0,
+    shader: { tipFade: 2.6, edgeFade: 2.4, lightBlend: 0.8, fresnel: 0.25,
+              highlight: 0xffffff, opacity: 0.92 },
+  },
+  {
+    name: 'peony_red', count: 60,
+    geometry: makePeonyGeometry(),
+    color: 0xc04a54, colorVar: 0x1a0810,
+    sizeRange: [0.14, 0.32],
+    lifetimeRange: [55, 110], respawnDelay: [12, 32],
+    bloomWindow: { center: 0.42, width: 0.22 },  // early summer
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 2.3, edgeFade: 2.1, lightBlend: 0.8, fresnel: 0.35,
+              highlight: 0xffd6d0, opacity: 0.96 },
+  },
+  {
+    name: 'peony_cream', count: 45,
+    geometry: makePeonyGeometry(),
+    color: 0xf0e0b8, colorVar: 0x201408,
+    sizeRange: [0.14, 0.30],
+    lifetimeRange: [55, 110], respawnDelay: [12, 32],
+    bloomWindow: { center: 0.46, width: 0.22 },  // early summer (paired with red)
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 2.3, edgeFade: 2.1, lightBlend: 0.7, fresnel: 0.35,
+              highlight: 0xfff6d6, opacity: 0.95 },
+  },
+  {
+    name: 'chrysanthemum_gold', count: 75,
+    geometry: makeChrysanthemumGeometry(),
+    color: 0xe8a635, colorVar: 0x201010,
+    sizeRange: [0.10, 0.22],
+    lifetimeRange: [38, 75], respawnDelay: [8, 22],
+    bloomWindow: { center: 0.75, width: 0.22 },  // autumn
+    placement: 'branch_tips', scatterWeight: 1.0,
+    shader: { tipFade: 1.6, edgeFade: 3.2, lightBlend: 0.55, fresnel: 0.3,
+              highlight: 0xffe8a0, opacity: 0.97 },
+  },
+  {
+    name: 'chrysanthemum_white', count: 55,
+    geometry: makeChrysanthemumGeometry(),
+    color: 0xf5efe0, colorVar: 0x1a1408,
+    sizeRange: [0.10, 0.22],
+    lifetimeRange: [38, 75], respawnDelay: [8, 22],
+    bloomWindow: { center: 0.78, width: 0.22 },  // autumn
+    placement: 'branch_tips', scatterWeight: 1.0,
+    shader: { tipFade: 1.6, edgeFade: 3.2, lightBlend: 0.55, fresnel: 0.3,
+              highlight: 0xfffbe8, opacity: 0.96 },
+  },
+  {
+    name: 'camellia_red', count: 25,
+    geometry: makeCamelliaGeometry(),
+    color: 0xb2303a, colorVar: 0x1a0408,
+    sizeRange: [0.10, 0.22],
+    lifetimeRange: [48, 100], respawnDelay: [10, 28],
+    bloomWindow: { center: 0.95, width: 0.20 },  // late winter / bridging spring
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 2.5, edgeFade: 2.3, lightBlend: 0.7, fresnel: 0.38,
+              highlight: 0xffc0c0, opacity: 0.97 },
+  },
+  {
+    name: 'maple_leaf', count: 140,
+    geometry: makeMapleLeafGeometry(),
+    color: 0xb84820, colorVar: 0x281008,
+    sizeRange: [0.08, 0.22],
+    lifetimeRange: [30, 70], respawnDelay: [8, 20],
+    bloomWindow: { center: 0.82, width: 0.22 },  // late autumn
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 2.0, edgeFade: 3.0, lightBlend: 0.55, fresnel: 0.3,
+              highlight: 0xffb878, opacity: 0.95 },
+  },
+  {
+    name: 'lotus_pink', count: 30,
+    geometry: makeLotusGeometry(),
+    color: 0xe896b4, colorVar: 0x1a0a18,
+    sizeRange: [0.16, 0.36],
+    lifetimeRange: [60, 120], respawnDelay: [15, 35],
+    bloomWindow: { center: 0.55, width: 0.20 },  // midsummer
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 2.1, edgeFade: 2.2, lightBlend: 0.85, fresnel: 0.35,
+              highlight: 0xffeaf2, opacity: 0.95 },
+  },
+  {
+    name: 'lily_orange', count: 28,
+    geometry: makeLilyGeometry(),
+    color: 0xe06a2c, colorVar: 0x201008,
+    sizeRange: [0.12, 0.28],
+    lifetimeRange: [42, 85], respawnDelay: [10, 26],
+    bloomWindow: { center: 0.58, width: 0.20 },  // midsummer
+    placement: 'scattered', scatterWeight: 1.0,
+    shader: { tipFade: 1.9, edgeFade: 2.4, lightBlend: 0.65, fresnel: 0.3,
+              highlight: 0xffd08c, opacity: 0.96 },
+  },
+  {
+    name: 'cypress_sleeve_dark', count: 110,
+    geometry: makeCypressGeometry(),
+    color: 0x4a6a32, colorVar: 0x1c2408,
+    sizeRange: [0.30, 0.80],
+    lifetimeRange: [70, 160], respawnDelay: [15, 35],
+    bloomWindow: { center: 0.5, width: 1.2 }, seasonalGreen: true,  // evergreen
+    placement: 'vertical_sleeve', scatterWeight: 0.0,
+    shader: { tipFade: 3.5, edgeFade: 4.5, lightBlend: 0.3, fresnel: 0.15,
+              highlight: 0xcee3a6, opacity: 0.85, openAmount: 0.0 },
+  },
+  {
+    name: 'cypress_sleeve_light', count: 75,
+    geometry: makeCypressGeometry(),
+    color: 0x6a8a50, colorVar: 0x1a2010,
+    sizeRange: [0.28, 0.68],
+    lifetimeRange: [70, 160], respawnDelay: [15, 35],
+    bloomWindow: { center: 0.5, width: 1.2 }, seasonalGreen: true,
+    placement: 'vertical_sleeve', scatterWeight: 0.0,
+    shader: { tipFade: 3.5, edgeFade: 4.5, lightBlend: 0.35, fresnel: 0.18,
+              highlight: 0xe2efb8, opacity: 0.82, openAmount: 0.0 },
+  },
+  {
+    name: 'ground_moss', count: 95,
+    geometry: makeCypressTuftGeometry(),
+    color: 0x3e5c2a, colorVar: 0x0c1608,
+    sizeRange: [0.04, 0.14],
+    lifetimeRange: [40, 110], respawnDelay: [10, 25],
+    bloomWindow: { center: 0.5, width: 1.2 }, seasonalGreen: true,  // evergreen ground cover
+    placement: 'ground_surface', scatterWeight: 0.0,
+    shader: { tipFade: 3.5, edgeFade: 4.5, lightBlend: 0.35, fresnel: 0.12,
+              highlight: 0xb8d08a, opacity: 0.95, openAmount: 0.0 },
+  },
+  {
+    name: 'cypress_tuft', count: 65,
+    geometry: makeCypressTuftGeometry(),
+    color: 0x476834, colorVar: 0x0e1a04,
+    sizeRange: [0.06, 0.22],
+    lifetimeRange: [50, 120], respawnDelay: [12, 28],
+    bloomWindow: { center: 0.5, width: 1.2 }, seasonalGreen: true,
+    placement: 'scattered', scatterWeight: 0.0,
+    shader: { tipFade: 3.5, edgeFade: 4.5, lightBlend: 0.35, fresnel: 0.15,
+              highlight: 0xcee3a6, opacity: 0.97, openAmount: 0.0 },
+  },
+];
+
+const sourceBranches = [...branchCurves];
+const sourceStrokes = [...strokeCurves];
+
+function pickPlacement(kind) {
+  // Returns { pos, parentAnim, parentT } — the local-space position for the
+  // flower's home, plus a reference back to the branch animation entry and
+  // the t along it so the flower can hide itself when the branch retracts.
+  let curve, t, off;
+  if (kind === 'branches_dense') {
+    // Ume prefers fine outer twigs (tier 2-3) when available.
+    const pool = tierCurves[3].length
+      ? (Math.random() < 0.55 ? tierCurves[3] : tierCurves[2])
+      : sourceBranches;
+    curve = pool[Math.floor(Math.random() * pool.length)];
+    t = rand(0.0, 1.0);
+    off = 0.018;
+  } else if (kind === 'branch_tips') {
+    // Cosmos/chrysanthemum perch near branch tips.
+    const pool = tierCurves[2].length ? tierCurves[2] : sourceBranches;
+    curve = pool[Math.floor(Math.random() * pool.length)];
+    t = rand(0.65, 1.0);
+    off = 0.032;
+  } else if (kind === 'scattered') {
+    // Larger/showier flowers land on thicker primary-tier branches where they fit.
+    const pool = tierCurves[1].length ? tierCurves[1] : sourceBranches;
+    curve = pool[Math.floor(Math.random() * pool.length)];
+    t = rand(0.35, 0.9);
+    off = 0.06;
+  } else if (kind === 'stroke_edges') {
+    curve = sourceStrokes[Math.floor(Math.random() * sourceStrokes.length)];
+    t = rand(0.1, 0.9);
+    off = 0.08;
+  } else if (kind === 'stroke_sleeve') {
+    curve = sourceStrokes[Math.floor(Math.random() * sourceStrokes.length)];
+    t = rand(0.1, 0.9);
+    off = 0.025;
+  } else if (kind === 'ground_surface') {
+    // Place along the top surface of the bottom horizontal stroke, so tufts
+    // appear to grow directly out of the ground rather than being anchored
+    // floating near it. Spread wider than the stroke so a soft "carpet"
+    // extends past its edges.
+    const bottomStroke = sourceStrokes[sourceStrokes.length - 1];
+    t = rand(0.05, 0.95);
+    const p = bottomStroke.getPointAt(t);
+    return {
+      pos: new THREE.Vector3(
+        p.x + rand(-0.08, 0.08),
+        p.y + rand(0.05, 0.18),  // just above the stroke's surface
+        p.z + rand(-0.08, 0.08),
+      ),
+      parentAnim: null,
+      parentT: t,
+    };
+  } else if (kind === 'vertical_sleeve') {
+    // Cypress column — run along strokes, biased upward from the anchor point
+    // (cypress grows up), with a clamp so nothing origins below the ground
+    // stroke. Sideways spread stays modest so cypress clumps adjacent to
+    // strokes rather than billowing out in front of them.
+    curve = sourceStrokes[Math.floor(Math.random() * sourceStrokes.length)];
+    t = rand(0.05, 0.95);
+    const p = curve.getPointAt(t);
+    // Bottom stroke sits around y = -0.82. Clamp anchors at or above it so
+    // cypress geometry (which extends upward from anchor) never drapes below
+    // what reads as the ground line.
+    const anchorY = Math.max(-0.78, p.y + rand(-0.08, 0.40));
+    return {
+      pos: new THREE.Vector3(
+        p.x + rand(-0.08, 0.08),
+        anchorY,
+        p.z + rand(-0.05, 0.05),
+      ),
+      parentAnim: null,  // attached to stroke, always visible
+      parentT: t,
+    };
+  } else {
+    curve = sourceBranches[0];
+    t = 0.5; off = 0.04;
+  }
+  const p = curve.getPointAt(t);
+  return {
+    pos: new THREE.Vector3(
+      p.x + rand(-off, off),
+      p.y + rand(-off, off),
+      p.z + rand(-off, off),
+    ),
+    parentAnim: curveToAnim.get(curve) || null,  // null for stroke curves (always visible)
+    parentT: t,
+  };
+}
+
+const allSpecies = [];
+const dummyObj = new THREE.Object3D();
+const tmpColor = new THREE.Color();
+const tmpBaseColor = new THREE.Color();
+
+// Seasonal activity: each species peaks at a specific year phase. Values fall
+// off smoothly outside the bloom window, so at any given moment in the cycle a
+// few species are flourishing while others are quietly holding small/rare.
+function speciesActivity(spec, year) {
+  if (!spec.bloomWindow) return 1;
+  let dist = Math.abs(year - spec.bloomWindow.center);
+  if (dist > 0.5) dist = 1 - dist;  // cyclic distance on year ring
+  const n = dist / spec.bloomWindow.width;
+  return Math.max(0, 1 - n * n);     // quadratic falloff
+}
+
+// Lifecycle curve: given life ∈ [0, 1], return display scale, wither amount,
+// alpha multiplier, and open amount (0 = closed bud, 1 = fully open flower).
+//
+// Phases skew heavily toward the bud + slow-open phase, matching the reference
+// where most flowers spend most of their life as tight buds, briefly open
+// fully, then decline. Full bloom is a 10%-of-life peak, not the majority.
+//
+//   0.00 – 0.05 dormant (invisible)
+//   0.05 – 0.40 bud           — small, tightly closed
+//   0.40 – 0.55 opening       — petals unfurl, scale ramps to full
+//   0.55 – 0.65 full bloom    — brief peak
+//   0.65 – 0.85 decline       — petals curl back, color fades
+//   0.85 – 1.00 fade away     — alpha drops to zero, petals fall closed
+function lifeCurve(life) {
+  if (life < 0)    return { scale: 0, wither: 0, alpha: 0, open: 0 };
+  if (life >= 1.0) return { scale: 0, wither: 1, alpha: 0, open: 0 };
+
+  if (life < 0.05) {
+    return { scale: 0, wither: 0, alpha: 0, open: 0 };
+  }
+  if (life < 0.35) {
+    // Bud: tightly closed, slow slight growth (stays compact for a while).
+    const t = (life - 0.05) / 0.30;
+    const eased = Math.pow(t, 0.6);
+    return {
+      scale: 0.22 + 0.18 * eased,  // 0.22 → 0.40
+      wither: 0,
+      alpha: Math.min(1, eased * 2.5),
+      open: 0.0,
+    };
+  }
+  if (life < 0.48) {
+    // Opening: petals unfurl outward, scale ramps to full size.
+    const t = (life - 0.35) / 0.13;
+    const eased = t * t * (3 - 2 * t);
+    return {
+      scale: 0.40 + 0.60 * eased, // 0.40 → 1.00
+      wither: 0,
+      alpha: 1,
+      open: eased,
+    };
+  }
+  if (life < 0.70) {
+    // Full bloom: ~20% of life at full size — longer than before so peaks
+    // feel richer and flowers linger at their most visible form.
+    return {
+      scale: 1 + 0.02 * Math.sin(life * 28),
+      wither: 0,
+      alpha: 1,
+      open: 1,
+    };
+  }
+  if (life < 0.88) {
+    // Decline: withering tint, petals start to curl back in.
+    const t = (life - 0.70) / 0.18;
+    return {
+      scale: 1 - 0.18 * t,
+      wither: t,
+      alpha: 1 - 0.12 * t,
+      open: 1 - 0.55 * t,  // petals curl back as flower dies
+    };
+  }
+  // Fade: final drop in alpha and scale.
+  const t = (life - 0.88) / 0.12;
+  return {
+    scale: 0.82 - 0.5 * t,
+    wither: 1,
+    alpha: 0.88 - 0.88 * t,
+    open: 0.45 - 0.3 * t,
+  };
+}
+
+function seedInstance(s, i, initialize) {
+  const { home, pos, vel, rot, age, lifetime, sizeBase, seed, colorArr,
+          parentAnim, parentT, spec } = s;
+  const placement = pickPlacement(spec.placement);
+  const h = placement.pos;
+  home[i*3] = h.x; home[i*3+1] = h.y; home[i*3+2] = h.z;
+  pos[i*3]  = h.x; pos[i*3+1]  = h.y; pos[i*3+2]  = h.z;
+  parentAnim[i] = placement.parentAnim;
+  parentT[i]    = placement.parentT;
+  vel[i*3] = 0; vel[i*3+1] = 0; vel[i*3+2] = 0;
+  sizeBase[i] = skewSmall(spec.sizeRange[0], spec.sizeRange[1]);
+  lifetime[i] = rand(spec.lifetimeRange[0], spec.lifetimeRange[1]);
+  rot[i*3]   = rand(-0.5, 0.5);
+  rot[i*3+1] = rand(-0.5, 0.5);
+  rot[i*3+2] = Math.random() * Math.PI * 2;
+  seed[i] = Math.random();
+
+  // Fresh color (with per-instance variation) every time a flower respawns —
+  // so the same slot cycles through gold / paler gold / cream over time.
+  tmpBaseColor.setHex(spec.color);
+  const vr = ((spec.colorVar >> 16) & 0xff) / 255;
+  const vg = ((spec.colorVar >>  8) & 0xff) / 255;
+  const vb = ( spec.colorVar        & 0xff) / 255;
+  const jitter = Math.random() - 0.5;
+  tmpColor.setRGB(
+    Math.min(1, Math.max(0, tmpBaseColor.r + vr * jitter * 2)),
+    Math.min(1, Math.max(0, tmpBaseColor.g + vg * jitter * 2)),
+    Math.min(1, Math.max(0, tmpBaseColor.b + vb * jitter * 2)),
+  );
+  colorArr[i*3]   = tmpColor.r;
+  colorArr[i*3+1] = tmpColor.g;
+  colorArr[i*3+2] = tmpColor.b;
+
+  if (initialize) {
+    // At load-time: stagger each flower's age across the whole lifecycle so
+    // the first frame shows every phase — buds, full blooms, withering, fading.
+    const lifetimeSeconds = lifetime[i];
+    age[i] = rand(-spec.respawnDelay[1], lifetimeSeconds * 0.95);
+  } else {
+    age[i] = -rand(spec.respawnDelay[0], spec.respawnDelay[1]);
+  }
+}
+
+for (const spec of speciesSpecs) {
+  const mat = makePetalMaterial(spec.shader || {});
+  const mesh = new THREE.InstancedMesh(spec.geometry, mat, spec.count);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  const colorArr = new Float32Array(spec.count * 3);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(colorArr, 3);
+  mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+
+  // aLife = vec3(wither, alpha, open) per instance, driven each frame by lifeCurve().
+  const lifeArr = new Float32Array(spec.count * 3);
+  const lifeAttr = new THREE.InstancedBufferAttribute(lifeArr, 3);
+  lifeAttr.setUsage(THREE.DynamicDrawUsage);
+  spec.geometry.setAttribute('aLife', lifeAttr);
+
+  const state = {
+    spec, mesh, mat, colorArr, lifeArr, lifeAttr,
+    home:     new Float32Array(spec.count * 3),
+    pos:      new Float32Array(spec.count * 3),
+    vel:      new Float32Array(spec.count * 3),
+    rot:      new Float32Array(spec.count * 3),
+    seed:     new Float32Array(spec.count),
+    sizeBase: new Float32Array(spec.count),
+    age:      new Float32Array(spec.count),
+    lifetime: new Float32Array(spec.count),
+    scatterState: new Uint8Array(spec.count),
+    scatterAge:   new Float32Array(spec.count),
+    parentAnim:   new Array(spec.count).fill(null),
+    parentT:      new Float32Array(spec.count),
+  };
+
+  for (let i = 0; i < spec.count; i++) seedInstance(state, i, true);
+  // Initialize matrix at zero scale so nothing pops before lifeCurve kicks in.
+  for (let i = 0; i < spec.count; i++) {
+    dummyObj.position.set(state.home[i*3], state.home[i*3+1], state.home[i*3+2]);
+    dummyObj.scale.setScalar(0.0001);
+    dummyObj.rotation.set(state.rot[i*3], state.rot[i*3+1], state.rot[i*3+2]);
+    dummyObj.updateMatrix();
+    mesh.setMatrixAt(i, dummyObj.matrix);
+    lifeArr[i*3]   = 0;  // wither
+    lifeArr[i*3+1] = 0;  // alpha
+    lifeArr[i*3+2] = 0;  // open (closed bud)
+  }
+
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor.needsUpdate = true;
+  lifeAttr.needsUpdate = true;
+  scene.add(mesh);
+  allSpecies.push(state);
+}
+
+// ============================================================================
+//  Mouse-driven scatter
+// ============================================================================
+
+// Display-only — no cursor interactivity. Scatter infrastructure is retained
+// (used for occasional natural petal-fall when flowers die at full bloom) but
+// is no longer triggered by the mouse.
+const tmpVec = new THREE.Vector3();
+const charQuat = new THREE.Quaternion();
+
+// ============================================================================
+//  Animation loop
+// ============================================================================
+
+const clock = new THREE.Clock();
+let tGlobal = 140; // start approaching peak bloom
+// Rotation is now a gentle sway rather than a full turn, so the character's
+// strokes stay largely frontal and readable. Amplitude ±0.35 rad (~20°) over
+// a ~126 s period keeps 3D depth visible without ever showing the strokes
+// as pure side-on ellipses.
+const swayAmplitude = 0.35;
+const swayOmega = 0.05;
+// Debug: jump the seasonal phase. year ∈ [0, 1] maps to the 383 s cycle.
+window.__setSeasonYear = (y) => { tGlobal = Math.max(0, y) * 383; };
+
+function smoothstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  tGlobal += dt;
+
+  // Character never rotates — the piece is a fixed composition on a plane.
+  // Visual reframing over time comes from the camera drifting, not from the
+  // piece turning. This matches the reference's strategy of revealing the
+  // composition through varied framings rather than a rigid rotation.
+  character.rotation.y = 0;
+  charQuat.copy(character.quaternion);
+
+  // Slow view clock — drives camera drift at a meditative pace (full cycle
+  // periods on the order of 10-20 minutes, much longer than the seasonal loop).
+  const viewT = tGlobal * 0.005;
+  if (ultrasubjectiveMode) {
+    // Scroll pan — ortho view center drifts across regions of the picture
+    // plane. lookAt tracks position in XY so the view direction stays
+    // straight down +Z and the plane reads flat; only the framed region moves.
+    const cx = 0.55 * Math.sin(viewT);
+    const cy = 0.25 * Math.sin(viewT * 0.71 + 1.2);
+    orthoCamera.position.set(cx, 0.05 + cy, 6.8);
+    orthoCamera.lookAt(cx, 0.05 + cy, 0);
+  } else {
+    // Camera orbit — small figure-eight around the character plus a gentle
+    // Z breath. lookAt is fixed on the character center so the piece stays
+    // framed, viewed from slightly varied angles over time.
+    const ox = 0.40 * Math.sin(viewT * 0.6);
+    const oy = 0.20 * Math.sin(viewT * 0.9 + 0.5);
+    const oz = 6.80 + 0.40 * Math.sin(viewT * 1.3);
+    perspCamera.position.set(ox, 0.05 + oy, oz);
+    perspCamera.lookAt(0, 0.05, 0);
+  }
+
+  // Ultrasubjective mode flattens strokes and branches so they read as painted
+  // marks on the picture plane rather than extruded 3D tubes.
+  const targetFlatten = ultrasubjectiveMode ? 1.0 : 0.0;
+  inkMaterial.uniforms.uFlatten.value += (targetFlatten - inkMaterial.uniforms.uFlatten.value) * Math.min(1, dt * 4);
+  for (const b of branchAnim) {
+    b.mat.uniforms.uFlatten.value = inkMaterial.uniforms.uFlatten.value;
+  }
+
+  // Per-branch lifecycle. Primary branches grow once and hold; secondaries
+  // and tertiaries cycle through grow→mature→die→dormant so the fine twigs
+  // are visibly extending and retracting over time.
+  for (const b of branchAnim) {
+    b.age += dt;
+    let alive;
+    if (b.permanent) {
+      const g = Math.min(1, Math.max(0, b.age / b.grow));
+      b.mat.uniforms.uGrowth.value = 1 - (1 - g) * (1 - g); // ease-out
+      b.mat.uniforms.uDeath.value = 0;
+      alive = b.age >= 0;
+    } else {
+      const cycle = b.grow + b.mature + b.die + b.dormant;
+      let t = b.age % cycle;
+      if (t < 0) t += cycle;
+      if (t < b.grow) {
+        const g = t / b.grow;
+        b.mat.uniforms.uGrowth.value = 1 - (1 - g) * (1 - g);
+        b.mat.uniforms.uDeath.value = 0;
+        alive = true;
+      } else if (t < b.grow + b.mature) {
+        b.mat.uniforms.uGrowth.value = 1;
+        b.mat.uniforms.uDeath.value = 0;
+        alive = true;
+      } else if (t < b.grow + b.mature + b.die) {
+        const d = (t - b.grow - b.mature) / b.die;
+        b.mat.uniforms.uGrowth.value = 1;
+        b.mat.uniforms.uDeath.value = d * d;  // ease-in retreat
+        alive = true;
+      } else {
+        b.mat.uniforms.uGrowth.value = 0;
+        b.mat.uniforms.uDeath.value = 1;
+        alive = false;
+      }
+    }
+
+    // Parent cascade using the parent entry's `alive` flag (not mesh.visible,
+    // which now depends on rendering mode). growTier pushes parents before
+    // children, so the parent's state is already current when we read it.
+    if (b.parent && alive) {
+      if (!b.parent.alive) {
+        alive = false;
+      } else {
+        const pG = b.parent.mat.uniforms.uGrowth.value;
+        const pD = b.parent.mat.uniforms.uDeath.value;
+        const parentReach = Math.min(pG, 1 - pD);
+        if (b.parentT > parentReach) alive = false;
+      }
+    }
+
+    b.alive = alive;
+    b.tube.visible   = alive && !ultrasubjectiveMode;
+    b.ribbon.visible = alive &&  ultrasubjectiveMode;
+    // Keep `mesh` in sync for any code that still reads it.
+    b.mesh.visible = alive;
+  }
+
+  // Seasonal cycle: 6 min 23 s loop. Bloom peaks at ~41% through cycle.
+  const year = (tGlobal / 383) % 1;
+  const warp = Math.pow(year, 0.78);
+  const bloom = Math.pow(Math.max(0, Math.sin(warp * Math.PI)), 1.05);
+  const fade  = smoothstep(0.82, 1.0, year);   // late winter dimming
+  const fadeIn = 1 - smoothstep(0.0, 0.08, year);
+
+  // Kinpaku background brightness responds to bloom — luminous gold at peak,
+  // dim-ember near winter. Keeps piece readable as gallery projection too.
+  const kinpakuGain = 0.7 + 0.35 * bloom - 0.45 * Math.max(fade, fadeIn);
+  kinpakuMat.uniforms.uGain.value = kinpakuGain;
+  kinpakuMat.uniforms.uTime.value = tGlobal;
+
+  // Global season gain affects peak visible size, but every flower still runs
+  // its own life-cycle on its own clock — winter just has fewer at full size.
+  const seasonGain = 0.55 + 0.45 * bloom;
+
+  // Evergreen tint shift — cypress/moss highlight warms in summer, cools in
+  // winter. Peaks warmth at year=0.5, coolest around year=0.0/1.0.
+  const warmth = 0.5 + 0.5 * Math.sin((year - 0.25) * Math.PI * 2);
+  const greenR = 0.66 + (0.81 - 0.66) * warmth;
+  const greenG = 0.78 + (0.88 - 0.78) * warmth;
+  const greenB = 0.60 + (0.63 - 0.60) * warmth;
+  for (const s of allSpecies) {
+    if (s.spec.seasonalGreen) {
+      s.mat.uniforms.uHighlight.value.setRGB(greenR, greenG, greenB);
+    }
+  }
+
+  for (const s of allSpecies) {
+    const { pos, home, vel, scatterState, scatterAge, age, lifetime,
+            seed, sizeBase, rot, spec, mesh, colorArr, lifeArr, lifeAttr,
+            parentAnim, parentT } = s;
+    // Per-species seasonal gain — in-season blooms at full size, out of season
+    // flowers keep ticking but display small and rare.
+    const sActivity = speciesActivity(spec, year);
+    const seasonalScale = 0.30 + 0.70 * sActivity;
+    for (let i = 0; i < spec.count; i++) {
+      const ix = i * 3;
+      let px, py, pz, scale, witherAmt, alphaMult, openAmt;
+
+      if (scatterState[i]) {
+        // Scattered petal — physics-driven fall + flutter until it fades out.
+        scatterAge[i] += dt;
+        vel[ix+1] -= 0.55 * dt;
+        vel[ix]   += Math.sin(tGlobal * 1.3 + seed[i] * 20) * 0.18 * dt;
+        vel[ix+2] += Math.cos(tGlobal * 1.1 + seed[i] * 20) * 0.18 * dt;
+        vel[ix]   *= 1 - 0.4 * dt;
+        vel[ix+2] *= 1 - 0.4 * dt;
+        pos[ix]   += vel[ix]   * dt;
+        pos[ix+1] += vel[ix+1] * dt;
+        pos[ix+2] += vel[ix+2] * dt;
+        const sLife = scatterAge[i] / 5.0;
+        scale = sizeBase[i] * Math.max(0, 1 - sLife) * (1 - sLife * 0.25);
+        witherAmt = sLife * 0.8;
+        alphaMult = Math.max(0, 1 - sLife);
+        openAmt   = Math.max(0, 1 - sLife * 0.6); // petals curl slightly as they fall
+        px = pos[ix]; py = pos[ix+1]; pz = pos[ix+2];
+        if (sLife >= 1) {
+          scatterState[i] = 0;
+          scatterAge[i] = 0;
+          seedInstance(s, i, false);
+          scale = 0; witherAmt = 0; alphaMult = 0; openAmt = 0;
+        }
+      } else {
+        // Lifecycle: sprout → bloom → wither → fade → respawn.
+        age[i] += dt;
+        const life = age[i] / lifetime[i];
+        if (life >= 1.0) {
+          seedInstance(s, i, false);
+          scale = 0; witherAmt = 0; alphaMult = 0; openAmt = 0;
+          tmpVec.set(home[ix], home[ix+1], home[ix+2]).applyQuaternion(charQuat);
+          px = tmpVec.x; py = tmpVec.y; pz = tmpVec.z;
+          pos[ix] = px; pos[ix+1] = py; pos[ix+2] = pz;
+        } else {
+          const lc = lifeCurve(life);
+          // Foliage (cypress) gets a gentler minimum so greenery lingers.
+          const minScale = spec.scatterWeight === 0 ? 0.55 : 0.0;
+          scale = sizeBase[i] * (minScale + (1 - minScale) * lc.scale) * seasonGain * seasonalScale;
+          witherAmt = lc.wither;
+          alphaMult = lc.alpha;
+          openAmt   = lc.open;
+          tmpVec.set(home[ix], home[ix+1], home[ix+2]).applyQuaternion(charQuat);
+          px = tmpVec.x; py = tmpVec.y; pz = tmpVec.z;
+          pos[ix] = px; pos[ix+1] = py; pos[ix+2] = pz;
+
+          // Parent-branch cascade — a flower sits on a branch at parentT along
+          // that branch. If the branch hasn't yet grown that far, or has
+          // already retreated past it, hide the flower so it doesn't hang in
+          // empty space. Strokes (parentAnim null) are always visible.
+          const pa = parentAnim[i];
+          if (pa) {
+            if (!pa.mesh.visible) {
+              scale = 0; alphaMult = 0;
+            } else {
+              const pG = pa.mat.uniforms.uGrowth.value;
+              const pD = pa.mat.uniforms.uDeath.value;
+              const reach = Math.min(pG, 1 - pD);
+              if (parentT[i] > reach) {
+                scale = 0; alphaMult = 0;
+              }
+            }
+          }
+        }
+      }
+
+      dummyObj.position.set(px, py, pz);
+      // Slight drooping as a flower withers — tilts the petal plane down.
+      const droop = witherAmt * 0.4;
+      // Wind sway — per-instance sine oscillation, scaled by open amount so
+      // tight buds barely move while fully-open blooms catch the breeze.
+      const swayX = Math.sin(tGlobal * 0.8 + seed[i] * 12) * 0.07 * openAmt;
+      const swayZ = Math.cos(tGlobal * 1.0 + seed[i] * 17) * 0.05 * openAmt;
+      dummyObj.rotation.set(
+        rot[ix] + droop + swayX,
+        rot[ix+1] + tGlobal * 0.04 * (seed[i] - 0.5),
+        rot[ix+2] + swayZ,
+      );
+      dummyObj.scale.setScalar(Math.max(0.0001, scale));
+      dummyObj.updateMatrix();
+      mesh.setMatrixAt(i, dummyObj.matrix);
+
+      lifeArr[ix]     = witherAmt;
+      lifeArr[ix + 1] = alphaMult;
+      lifeArr[ix + 2] = openAmt;
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+    lifeAttr.needsUpdate = true;
+  }
+
+  composer.render();
+}
+
+// ============================================================================
+//  Installation-mode toggle
+// ============================================================================
+
+let installationMode = false;
+function applyMode() {
+  if (installationMode) {
+    renderer.setClearColor(0x020202, 1);
+    scene.fog.color.setHex(0x020202);
+    kinpakuMat.visible = false;
+    keyLight.intensity = 0.25;
+    rimLight.intensity = 0.12;
+    inkMaterial.uniforms.uEmissive.value.setHex(0x1a0f06);
+    for (const b of branchAnim) b.mat.uniforms.uEmissive.value.setHex(0x0e0806);
+  } else {
+    renderer.setClearColor(0x1a140b, 1);
+    scene.fog.color.setHex(0x1a140b);
+    kinpakuMat.visible = true;
+    keyLight.intensity = 0.85;
+    rimLight.intensity = 0.2;
+    inkMaterial.uniforms.uEmissive.value.setHex(0x000000);
+    for (const b of branchAnim) b.mat.uniforms.uEmissive.value.setHex(0x000000);
+  }
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'i' || e.key === 'I') {
+    installationMode = !installationMode;
+    applyMode();
+  } else if (e.key === 'u' || e.key === 'U') {
+    // Toggle ultrasubjective space — swap perspective for orthographic so
+    // the scene flattens onto a single plane without vanishing-point
+    // foreshortening, closer to the feel of a picture scroll.
+    ultrasubjectiveMode = !ultrasubjectiveMode;
+    camera = ultrasubjectiveMode ? orthoCamera : perspCamera;
+    renderPass.camera = camera;
+    // Swap stroke meshes between 3D tube and flat ribbon.
+    for (const s of strokeMeshes) {
+      s.tube.visible   = !ultrasubjectiveMode;
+      s.ribbon.visible =  ultrasubjectiveMode;
+    }
+    applyCanvasSize();
+  }
+});
+
+// ============================================================================
+//  Resize
+// ============================================================================
+
+window.addEventListener('resize', applyCanvasSize);
+
+animate();
+</script>
+</body>
+</html>

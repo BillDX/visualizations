@@ -1,0 +1,7 @@
+.DS_Store
+node_modules/
+*.log
+
+# Local reference-video analysis output (downloaded videos + derived stats).
+# Kept out of the repo — downloads live only on each developer's machine.
+life-survives/ref-analysis/
